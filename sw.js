@@ -1,4 +1,4 @@
-const name='vocal-practice-v1', base=self.registration.scope;
+const name='vocal-practice-v2', base=self.registration.scope;
 const files=['./','./manifest.webmanifest','./icon.png','./small.png'].map(s=>new URL(s,base).href);
 self.addEventListener('install',e=>e.waitUntil(caches.open(name).then(c=>c.addAll(files)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));

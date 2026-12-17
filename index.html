@@ -145,7 +145,7 @@ function save(){
  $('storage').textContent=local?'이 브라우저에만 저장됩니다.':'자동 저장이 제한됩니다. 닫기 전에 기록을 백업하세요.';
 }
 function changed(){rec().date=new Date().toLocaleDateString('ko-KR');save()}
-let audio,bus,alarms=[],serial=0;
+let audio,bus,alarms=[],serial=0,clip=null;
 const scales=[[0],[0,2,4,2,0],[0,2,4,5,7,5,4,2,0],[0,4,7,4,0]];
 const freq=n=>440*2**((n-69)/12);
 function draw(){
@@ -154,17 +154,41 @@ function draw(){
  $('lower').disabled=db.base===40;$('raise').disabled=db.base===67;
 }
 function stop(){
+ if(clip){clip.pause();clip=null}
  serial++;alarms.forEach(clearTimeout);alarms=[];if(bus)bus.disconnect();bus=null;
  $('state').textContent='준비';draw()
 }
 function later(t,fn){alarms.push(setTimeout(fn,t*1000))}
+let samples=null;
+function waveFile(pcm){
+ const bytes=new ArrayBuffer(44+2*pcm.length),view=new DataView(bytes);
+ const u=(i,n)=>view.setUint32(i,n,true),s=(i,n)=>view.setUint16(i,n,true);
+ const label=(i,str)=>[...str].forEach((c,j)=>view.setUint8(i+j,c.charCodeAt(0)));
+ label(0,'RIFF');u(4,bytes.byteLength-8);label(8,'WAVEfmt ');u(16,16);s(20,1);s(22,1);
+ u(24,22050);u(28,44100);s(32,2);s(34,16);label(36,'data');u(40,pcm.length*2);
+ pcm.forEach((n,i)=>view.setInt16(44+2*i,Math.round(n*32767),true));
+ const buffer=new Uint8Array(bytes);let str='';
+ for(let i=0;i<buffer.length;i+=8192)str+=String.fromCharCode(...buffer.subarray(i,i+8192));
+ return 'data:audio/wav;base64,'+btoa(str)
+}
 function tone(f,t,d,v){
+ if(samples){
+  for(let k=0;k<d*22050;k++){
+   const x=k/22050;
+   samples[Math.round(t*22050)+k]+=v*Math.sin(2*Math.PI*f*x)*(x<.02?x/.02:Math.exp(-7*(x-.02)/(d-.02)));
+  }
+  return;
+ }
  let o=audio.createOscillator(),g=audio.createGain();o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g);g.connect(bus);o.start(t);o.stop(t+d+.02)
 }
 $('play').onclick=async()=>{stop();const run=serial;try{
- audio??=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();if(run!==serial)return;
- bus=audio.createGain();bus.connect(audio.destination);
- const p=scales[$('scale').selectedIndex],step=p.length===1?2:.68,start=audio.currentTime+.08,len=step*p.length;
+ const AC=window.AudioContext||window.webkitAudioContext;
+ let useWave=!AC;
+ if(AC){try{audio??=new AC();await audio.resume();if(run!==serial)return;
+ bus=audio.createGain();bus.connect(audio.destination)}catch{useWave=true}}
+ if(run!==serial)return;
+ const p=scales[$('scale').selectedIndex],step=p.length===1?2:.68,start=useWave?.08:audio.currentTime+.08,len=step*p.length;
+ samples=useWave?new Float32Array(Math.ceil((len+1.44)*22050)):null;
  const mark=i=>all('#notes span').forEach((el,j)=>el.classList.toggle('hot',i===j));
  $('state').textContent='먼저 듣기';
  p.forEach((n,i)=>{let f=freq(db.base+n);tone(f,start+i*step,step*1.2,.22);tone(2*f,start+i*step,step*.7,.046);
@@ -172,7 +196,8 @@ $('play').onclick=async()=>{stop();const run=serial;try{
  later(len+.08,()=>{mark(-1);$('state').textContent='준비 · 두 박'});
  for(let i=0;i<2;i++)tone(830,start+len+i*.68,.1,.12);
  later(2*len+1.44,()=>{mark(-1);$('state').textContent='완료 · 쉬세요'})
-}catch(e){$('state').textContent='소리 재생 불가'}};
+ if(useWave){clip=new Audio(waveFile(samples));samples=null;await clip.play()}
+}catch(e){if(run===serial){stop();$('state').textContent='소리 재생 불가'}}};
 $('scale').onchange=stop;$('stop').onclick=stop;
 for(const id of ['lower','raise'])$(id).onclick=()=>{db.base+=id==='lower'?-1:1;stop();save()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else tick()});
